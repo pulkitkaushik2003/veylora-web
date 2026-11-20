@@ -18,6 +18,7 @@ import { importDocList } from '../core/import-file';
         <div class="stat"><b>{{ c.failedCount }}</b><span>Failed</span></div>
         <div class="stat"><b>{{ c.rateLimitPerMinute ?? 5 }}/min</b><span>Speed</span></div>
       </div>
+      @if (c.provider === 'EXOTEL') { <div class="card"><b>Sent through Exotel</b>@if (c.exotelAppId) { · call flow {{ c.exotelAppId }} }@if (c.dltTemplateId) { · DLT template {{ c.dltTemplateId }} }</div> }
       @if (c.emailSubject) { <div class="card"><b>Subject:</b> {{ c.emailSubject }}</div> }
       @if (c.messageBody) { <div class="card"><b>Message:</b><br>{{ c.messageBody }}</div> }
     }

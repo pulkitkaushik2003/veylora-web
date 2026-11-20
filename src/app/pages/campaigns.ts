@@ -43,19 +43,26 @@ import { importRecipients } from '../core/import-file';
         </div>
         @if (importNote()) { <p class="muted">{{ importNote() }}</p> }
 
-        @if (f.type === 'CALL') {
-          <label>Place calls with</label>
-          <select [(ngModel)]="f.callVia">
+        @if (f.type !== 'EMAIL') {
+          <label>{{ f.type === 'CALL' ? 'Place calls with' : 'Send SMS with' }}</label>
+          <select [(ngModel)]="f.provider">
             <option value="PHONE">My phone (SIM, free)</option>
-            <option value="EXOTEL">Exotel (calling service, plays the message when answered)</option>
+            <option value="EXOTEL">Exotel (internet service, no phone needed)</option>
           </select>
-          @if (f.callVia === 'EXOTEL') {
-            <label>Exotel app (flow) id</label>
-            <input [(ngModel)]="f.exotelAppId" placeholder="e.g. 1234567 (the flow that plays your message)">
-            <p class="muted">Make the flow in your Exotel dashboard (Greeting or Play applet, then Hangup). The message text above is not used for Exotel calls.</p>
+          @if (f.provider === 'EXOTEL') {
+            @if (f.type === 'CALL') {
+              <label>Exotel app (flow) id (empty = the default one from Settings)</label>
+              <input [(ngModel)]="f.exotelAppId" placeholder="e.g. 1234567 (the flow that plays your message)">
+              <p class="muted">Make the flow in your Exotel dashboard (Greeting or Play applet, then Hangup). The message text above is not used for Exotel calls.</p>
+            } @else {
+              <label>DLT template id (India)</label>
+              <input [(ngModel)]="f.dltTemplateId" placeholder="registered template id">
+              <p class="muted">The message must match the approved DLT template, with {{ '{{name}}' }} where the template has a variable.</p>
+            }
+            <p class="muted">Uses the Exotel account saved in <a routerLink="/settings">Settings</a>.</p>
           }
         }
-        @if (f.type !== 'EMAIL' && !(f.type === 'CALL' && f.callVia === 'EXOTEL')) {
+        @if (f.type !== 'EMAIL' && f.provider !== 'EXOTEL') {
           <label>Phone</label>
           <select [(ngModel)]="f.selectedDeviceId">
             @for (d of devices(); track d.id) { <option [value]="'' + d.id">{{ d.name }}</option> }
@@ -90,7 +97,7 @@ import { importRecipients } from '../core/import-file';
         <tr><th>Name</th><th>Status</th><th>Progress</th><th></th></tr>
         @for (c of campaigns(); track c.id) {
           <tr>
-            <td><a [routerLink]="['/campaigns', c.id]">{{ c.name }}</a><br><span class="muted">{{ c.type }}</span></td>
+            <td><a [routerLink]="['/campaigns', c.id]">{{ c.name }}</a><br><span class="muted">{{ c.type }}{{ c.provider === 'EXOTEL' ? ' · Exotel' : '' }}</span></td>
             <td><span class="badge" [class]="'badge ' + c.status">{{ c.status }}</span></td>
             <td>{{ c.successfulCount }} done · {{ c.failedCount }} failed · {{ c.totalRecipients }} total
               <div class="bar"><i [style.width.%]="pct(c)"></i></div></td>
@@ -126,7 +133,7 @@ export class CampaignsPage implements OnInit, OnDestroy {
   private timer?: any;
 
   private blank() {
-    return { name: '', type: 'SMS' as CampaignType, messageBody: '', emailSubject: '', rateLimitPerMinute: 5, maxRetries: 1, retryDelayMinutes: 1, retryOnNoAnswer: false, selectedDeviceId: '', selectedSimSlot: undefined, callVia: 'PHONE', exotelAppId: '' };
+    return { name: '', type: 'SMS' as CampaignType, messageBody: '', emailSubject: '', rateLimitPerMinute: 5, maxRetries: 1, retryDelayMinutes: 1, retryOnNoAnswer: false, selectedDeviceId: '', selectedSimSlot: undefined, provider: 'PHONE', exotelAppId: '', dltTemplateId: '' };
   }
 
   ngOnInit() {
@@ -178,10 +185,11 @@ export class CampaignsPage implements OnInit, OnDestroy {
     };
     if (this.f.messageBody.trim()) body.messageBody = this.f.messageBody;
     if (isEmail) body.emailSubject = this.f.emailSubject;
-    const viaExotel = this.f.type === 'CALL' && this.f.callVia === 'EXOTEL';
+    const viaExotel = !isEmail && this.f.provider === 'EXOTEL';
     if (viaExotel) {
-      if (!String(this.f.exotelAppId).trim()) return this.say('Enter the Exotel app (flow) id.', false);
-      body.selectedAiAgentId = 'exotel:' + String(this.f.exotelAppId).trim();
+      body.provider = 'EXOTEL';
+      if (this.f.type === 'CALL' && String(this.f.exotelAppId).trim()) body.exotelAppId = String(this.f.exotelAppId).trim();
+      if (this.f.type === 'SMS' && String(this.f.dltTemplateId).trim()) body.dltTemplateId = String(this.f.dltTemplateId).trim();
     }
     if (!isEmail && !viaExotel && this.f.selectedDeviceId) body.selectedDeviceId = this.f.selectedDeviceId;
     if (!isEmail && !viaExotel && this.f.selectedSimSlot) body.selectedSimSlot = this.f.selectedSimSlot;

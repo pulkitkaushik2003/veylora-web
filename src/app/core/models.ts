@@ -15,12 +15,14 @@ export interface Campaign {
   rateLimitPerMinute: number | null; maxRetries: number | null; retryDelayMinutes: number | null;
   retryOnNoAnswer: boolean | null; selectedDeviceId: string | null; selectedSimSlot: number | null;
   messageBody: string | null; emailSubject: string | null; createdAt: string;
+  provider: 'PHONE' | 'EXOTEL'; exotelAppId: string | null; dltTemplateId: string | null;
 }
 
 export interface CreateCampaign {
   name: string; type: CampaignType; messageBody?: string; emailSubject?: string;
   rateLimitPerMinute: number; maxRetries: number; retryDelayMinutes: number; retryOnNoAnswer: boolean;
   selectedDeviceId?: string; selectedSimSlot?: number;
+  provider?: 'PHONE' | 'EXOTEL'; exotelAppId?: string; dltTemplateId?: string;
 }
 
 export interface Recipient {
@@ -59,3 +61,12 @@ export interface AudioAsset {
 }
 
 export interface MailSettings { custom: boolean; email: string | null; host: string | null; port: number; defaultAvailable: boolean; }
+
+export interface ExotelSettings {
+  custom: boolean; defaultAvailable: boolean; accountSid: string | null; apiKey: string | null; subdomain: string | null;
+  callerId: string | null; smsFrom: string | null; dltEntityId: string | null; defaultAppId: string | null;
+}
+export interface ExotelSave {
+  accountSid: string; apiKey: string; apiToken: string; subdomain: string;
+  callerId: string; smsFrom: string; dltEntityId: string; defaultAppId: string;
+}

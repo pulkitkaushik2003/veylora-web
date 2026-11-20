@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import {
-  AddResult, Attachment, MailSettings, AudioAsset, Campaign, MatchReport, PersonalFileInfo, UploadResult, CallLog, CreateCampaign, Device, Email, Recipient, Sms, Summary, Template, User
+  AddResult, Attachment, MailSettings, ExotelSettings, ExotelSave, AudioAsset, Campaign, MatchReport, PersonalFileInfo, UploadResult, CallLog, CreateCampaign, Device, Email, Recipient, Sms, Summary, Template, User
 } from './models';
 
 /** Every call to the Veylora backend. Paths are relative, so the dev proxy (proxy.conf.json) forwards them. */
@@ -21,6 +21,13 @@ export class ApiService {
   saveMailSettings(body: { email: string; password: string; host?: string; port?: number }) { return this.http.put<MailSettings>('/api/v1/mail-settings', body); }
   removeMailSettings() { return this.http.delete<MailSettings>('/api/v1/mail-settings'); }
   testMail(to: string) { return this.http.post<{ status: string }>('/api/v1/mail-settings/test', { to }); }
+
+  // the user's own Exotel account (custom API)
+  exotelSettings() { return this.http.get<ExotelSettings>('/api/v1/exotel-settings'); }
+  saveExotelSettings(body: ExotelSave) { return this.http.put<ExotelSettings>('/api/v1/exotel-settings', body); }
+  removeExotelSettings() { return this.http.delete<ExotelSettings>('/api/v1/exotel-settings'); }
+  testExotelSms(to: string, body: string, dltTemplateId: string) { return this.http.post<{ status: string }>('/api/v1/exotel-settings/test-sms', { to, body, dltTemplateId }); }
+  testExotelCall(to: string, appId: string) { return this.http.post<{ status: string }>('/api/v1/exotel-settings/test-call', { to, appId }); }
 
   // dashboard
   summary() { return this.http.get<Summary>('/api/v1/dashboard/summary'); }
