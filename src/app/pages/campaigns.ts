@@ -65,6 +65,7 @@ import { importRecipients } from '../core/import-file';
         @if (f.type !== 'EMAIL' && f.provider !== 'EXOTEL') {
           <label>Phone</label>
           <select [(ngModel)]="f.selectedDeviceId">
+            @if (!devices().length) { <option value="">No phones paired</option> }
             @for (d of devices(); track d.id) { <option [value]="'' + d.id">{{ d.name }}</option> }
           </select>
           <label>SIM slot (empty = phone default)</label>
@@ -132,13 +133,22 @@ export class CampaignsPage implements OnInit, OnDestroy {
   f: any = this.blank();
   private timer?: any;
 
+  private defaultDeviceId(list: Device[]): string {
+    const usable = list.filter(d => d.status !== 'DISABLED');
+    const picked = usable.find(d => d.status === 'ONLINE') ?? usable[0] ?? list[0];
+    return picked ? '' + picked.id : '';
+  }
+
   private blank() {
-    return { name: '', type: 'SMS' as CampaignType, messageBody: '', emailSubject: '', rateLimitPerMinute: 5, maxRetries: 1, retryDelayMinutes: 1, retryOnNoAnswer: false, selectedDeviceId: '', selectedSimSlot: undefined, provider: 'PHONE', exotelAppId: '', dltTemplateId: '' };
+    return { name: '', type: 'SMS' as CampaignType, messageBody: '', emailSubject: '', rateLimitPerMinute: 5, maxRetries: 1, retryDelayMinutes: 1, retryOnNoAnswer: false, selectedDeviceId: this.defaultDeviceId(this.devices()), selectedSimSlot: undefined, provider: 'PHONE', exotelAppId: '', dltTemplateId: '' };
   }
 
   ngOnInit() {
     this.load();
-    this.api.devices().subscribe(d => { this.devices.set(d); if (d.length === 1) this.f.selectedDeviceId = '' + d[0].id; });
+    this.api.devices().subscribe(d => {
+      this.devices.set(d);
+      if (!this.f.selectedDeviceId) this.f.selectedDeviceId = this.defaultDeviceId(d);
+    });
     this.api.templates().subscribe(t => this.templates.set(t));
     this.timer = setInterval(() => this.load(), 5000);
   }

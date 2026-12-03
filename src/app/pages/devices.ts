@@ -49,9 +49,8 @@ export class DevicesPage implements OnInit, OnDestroy {
   shown(d: Device): string {
     if (d.status === 'DISABLED') return 'DISABLED';
     if (!d.lastSeenAt) return 'OFFLINE';
-    // The server sends its local time without a zone, so this is right when the browser and server share a time zone.
     const last = new Date(d.lastSeenAt).getTime();
-    return Date.now() - last < 90_000 ? 'ONLINE' : 'OFFLINE';
+    return Number.isFinite(last) && Date.now() - last < 90_000 ? 'ONLINE' : 'OFFLINE';
   }
 
   load() { this.api.devices().subscribe({ next: v => { this.devices.set(v); this.error.set(''); }, error: e => this.error.set(errorText(e)) }); }
