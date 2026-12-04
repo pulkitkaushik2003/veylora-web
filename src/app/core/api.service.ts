@@ -1,59 +1,103 @@
-export interface User { id: number; name: string; email: string; role: string; }
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable } from 'rxjs';
+import {
+  AddResult, Attachment, MailSettings, ExotelSettings, ExotelSave, AudioAsset, Campaign, MatchReport, PersonalFileInfo, UploadResult, CallLog, CreateCampaign, Device, Email, Recipient, Sms, Summary, Template, User
+} from './models';
 
-export interface Device {
-  id: number; deviceUid: string; name: string; model: string; manufacturer: string; platform: string;
-  status: 'REGISTERED' | 'ONLINE' | 'OFFLINE' | 'DISABLED'; lastSeenAt: string | null; createdAt: string;
+/** Every call to the Veylora backend. Paths are relative, so the dev proxy (proxy.conf.json) forwards them. */
+@Injectable({ providedIn: 'root' })
+export class ApiService {
+  private http = inject(HttpClient);
+
+  // auth
+  csrf() { return this.http.get<{ token: string }>('/api/v1/auth/csrf'); }
+  login(email: string, password: string) { return this.http.post<User>('/api/v1/auth/login', { email, password }); }
+  register(name: string, email: string, password: string) { return this.http.post<User>('/api/v1/auth/register', { name, email, password }); }
+  logout() { return this.http.post<void>('/api/v1/auth/logout', {}); }
+
+  // the user's own sending mailbox
+  mailSettings() { return this.http.get<MailSettings>('/api/v1/mail-settings'); }
+  saveMailSettings(body: { email: string; password: string; host?: string; port?: number }) { return this.http.put<MailSettings>('/api/v1/mail-settings', body); }
+  removeMailSettings() { return this.http.delete<MailSettings>('/api/v1/mail-settings'); }
+  testMail(to: string) { return this.http.post<{ status: string }>('/api/v1/mail-settings/test', { to }); }
+
+  // the user's own Exotel account (custom API)
+  exotelSettings() { return this.http.get<ExotelSettings>('/api/v1/exotel-settings'); }
+  saveExotelSettings(body: ExotelSave) { return this.http.put<ExotelSettings>('/api/v1/exotel-settings', body); }
+  removeExotelSettings() { return this.http.delete<ExotelSettings>('/api/v1/exotel-settings'); }
+  testExotelSms(to: string, body: string, dltTemplateId: string) { return this.http.post<{ status: string }>('/api/v1/exotel-settings/test-sms', { to, body, dltTemplateId }); }
+  testExotelCall(to: string, appId: string) { return this.http.post<{ status: string }>('/api/v1/exotel-settings/test-call', { to, appId }); }
+
+  // dashboard
+  summary() { return this.http.get<Summary>('/api/v1/dashboard/summary'); }
+
+  // devices
+  devices() { return this.http.get<Device[]>('/api/v1/devices'); }
+  pairingCode() { return this.http.post<{ code: string; expiresAt: string }>('/api/v1/devices/pairing-codes', {}); }
+  disableDevice(id: number) { return this.http.patch<Device>(`/api/v1/devices/${id}/disable`, {}); }
+  deleteDevice(id: number) { return this.http.delete<void>(`/api/v1/devices/${id}`); }
+
+  // campaigns
+  campaigns() { return this.http.get<Campaign[]>('/api/v1/campaigns'); }
+  campaign(id: number) { return this.http.get<Campaign>(`/api/v1/campaigns/${id}`); }
+  createCampaign(body: CreateCampaign) { return this.http.post<Campaign>('/api/v1/campaigns', body); }
+  addRecipients(id: number, recipients: { name?: string; phoneNumber?: string; email?: string }[]) {
+    return this.http.post<AddResult>(`/api/v1/campaigns/${id}/recipients`, { recipients });
+  }
+  recipients(id: number) { return this.http.get<Recipient[]>(`/api/v1/campaigns/${id}/recipients`); }
+  campaignAction(id: number, action: 'start' | 'pause' | 'resume' | 'cancel' | 'retry-failed'): Observable<Campaign> {
+    return this.http.post<Campaign>(`/api/v1/campaigns/${id}/${action}`, {});
+  }
+  deleteCampaign(id: number) { return this.http.delete<void>(`/api/v1/campaigns/${id}`); }
+
+  // email attachments
+  attachments(id: number) { return this.http.get<Attachment[]>(`/api/v1/campaigns/${id}/attachments`); }
+  uploadAttachment(id: number, file: File) {
+    const form = new FormData();
+    form.append('file', file);
+    return this.http.post<Attachment>(`/api/v1/campaigns/${id}/attachments`, form);
+  }
+  deleteAttachment(id: number, attachmentId: number) { return this.http.delete<void>(`/api/v1/campaigns/${id}/attachments/${attachmentId}`); }
+
+  // personal files (one file per person, e.g. certificates)
+  personalFiles(id: number) { return this.http.get<PersonalFileInfo[]>(`/api/v1/campaigns/${id}/personal-files`); }
+  uploadPersonal(id: number, files: File[]) {
+    const form = new FormData();
+    files.forEach(f => form.append('files', f));
+    return this.http.post<UploadResult>(`/api/v1/campaigns/${id}/personal-files`, form);
+  }
+  saveDocList(id: number, pairs: { email: string; file: string }[]) { return this.http.put<{ saved: number; skipped: number }>(`/api/v1/campaigns/${id}/personal-files/mapping`, { pairs }); }
+  checkPersonal(id: number) { return this.http.get<MatchReport>(`/api/v1/campaigns/${id}/personal-files/check`); }
+  deleteAllPersonal(id: number) { return this.http.delete<void>(`/api/v1/campaigns/${id}/personal-files`); }
+
+  // audio library
+  audios() { return this.http.get<AudioAsset[]>('/api/v1/audio'); }
+  uploadAudio(title: string, language: string, file: File) {
+    const form = new FormData();
+    form.append('title', title);
+    form.append('language', language);
+    form.append('file', file);
+    return this.http.post<AudioAsset>('/api/v1/audio', form);
+  }
+  createTtsScript(title: string, language: string, ttsScript: string) {
+    return this.http.post<AudioAsset>('/api/v1/audio/tts', { title, language, ttsScript, voiceName: 'Phone voice' });
+  }
+  deleteAudio(id: number) { return this.http.delete<void>(`/api/v1/audio/${id}`); }
+
+  // templates
+  templates() { return this.http.get<Template[]>('/api/v1/templates'); }
+  createTemplate(t: { name: string; channel: string; subject?: string; body: string }) { return this.http.post<Template>('/api/v1/templates', t); }
+  deleteTemplate(id: number) { return this.http.delete<void>(`/api/v1/templates/${id}`); }
+
+  // history
+  sms() { return this.http.get<Sms[]>('/api/v1/sms'); }
+  calls() { return this.http.get<CallLog[]>('/api/v1/call-logs'); }
+  emails() { return this.http.get<Email[]>('/api/v1/emails'); }
 }
 
-export type CampaignType = 'SMS' | 'CALL' | 'EMAIL';
-export type CampaignStatus = 'DRAFT' | 'SCHEDULED' | 'RUNNING' | 'COMPLETED' | 'PAUSED' | 'FAILED';
-
-export interface Campaign {
-  id: number; name: string; description: string | null; type: CampaignType; status: CampaignStatus;
-  scheduledAt: string | null; startedAt: string | null; completedAt: string | null;
-  totalRecipients: number; successfulCount: number; failedCount: number;
-  rateLimitPerMinute: number | null; maxRetries: number | null; retryDelayMinutes: number | null;
-  retryOnNoAnswer: boolean | null; selectedDeviceId: string | null; selectedSimSlot: number | null;
-  messageBody: string | null; emailSubject: string | null; createdAt: string;
-}
-
-export interface CreateCampaign {
-  name: string; type: CampaignType; messageBody?: string; emailSubject?: string;
-  rateLimitPerMinute: number; maxRetries: number; retryDelayMinutes: number; retryOnNoAnswer: boolean;
-  selectedDeviceId?: string; selectedSimSlot?: number;
-}
-
-export interface Recipient {
-  id: number; name: string | null; phoneNumber: string; email: string | null;
-  status: 'PENDING' | 'IN_PROGRESS' | 'DONE' | 'FAILED' | 'CANCELLED'; attempts: number; lastError: string | null;
-}
-
-export interface AddResult { added: number; duplicates: number; invalid: number; total: number; }
-
-export interface Template {
-  id: number; name: string; channel: 'SMS' | 'EMAIL'; subject: string | null; body: string; createdAt: string;
-}
-
-export interface Summary {
-  totalContacts: number; callsToday: number; answeredCalls: number; missedCalls: number; failedCalls: number;
-  smsSubmitted: number; smsDelivered: number; smsFailed: number;
-  emailsAccepted: number; emailsBounced: number; emailsFailed: number;
-  activeCampaigns: number; onlineDevices: number; totalDevices: number; generatedAt: string;
-  recentActivity: { timestamp: string; type: string; title: string; detail: string }[] | null;
-}
-
-export interface Sms { id: number; recipientPhone: string; messageBody: string; status: string; errorMessage: string | null; createdAt: string; sentAt: string | null; }
-export interface CallLog { id: number; phoneNumber: string; callType: string; status: string; durationSeconds: number | null; createdAt: string; }
-export interface Email { id: number; recipientEmail: string; subject: string; status: string; errorMessage: string | null; createdAt: string; sentAt: string | null; }
-
-export interface Attachment { id: number; fileName: string; contentType: string; sizeBytes: number; }
-
-export interface PersonalFileInfo { id: number; fileName: string; sizeBytes: number; }
-export interface UploadResult { added: number; replaced: number; skipped: string[]; }
-export interface MatchReport { files: number; recipients: number; matched: number; missingCount: number; missingSample: string[]; unusedFiles: string[]; }
-
-export interface AudioAsset {
-  id: number; title: string; filename: string; durationSeconds: number; fileSizeBytes: number; language: string;
-  type: 'UPLOADED_AUDIO' | 'TTS_GENERATED'; ttsScript: string | null; voiceName: string | null; active: boolean;
-  createdAt: string; audioUrl: string;
+/** Turns an HTTP error into a sentence for the screen. */
+export function errorText(e: any): string {
+  if (e?.status === 0) return 'Cannot reach the backend. Check that the API service is running and API_URL is configured.';
+  return e?.error?.message || `Request failed (HTTP ${e?.status ?? '?'}).`;
 }
