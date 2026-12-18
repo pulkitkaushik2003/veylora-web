@@ -20,7 +20,7 @@ import { ImportedRecipient, importRecipients } from '../core/import-file';
         <h2>New campaign</h2>
         <label>Name</label><input [(ngModel)]="f.name">
         <label>Type</label>
-        <select [(ngModel)]="f.type"><option>SMS</option><option>CALL</option><option>EMAIL</option></select>
+        <select [(ngModel)]="f.type" (ngModelChange)="onTypeChange()"><option>SMS</option><option>CALL</option><option>EMAIL</option></select>
 
         @if (true) {
           @if (templatesFor().length) {
@@ -30,8 +30,8 @@ import { ImportedRecipient, importRecipients } from '../core/import-file';
               @for (t of templatesFor(); track t.id) { <option [value]="t.id">{{ t.name }}</option> }
             </select>
           }
-          @if (f.type === 'EMAIL') { <label>Subject</label><input [(ngModel)]="f.emailSubject"> }
-          <label>{{ f.type === 'CALL' ? 'Message spoken after the call starts' : 'Message' }} ({{ '{{name}}' }}, {{ '{{phone}}' }} and {{ '{{email}}' }} are filled in per person)</label>
+          @if (f.type === 'EMAIL') { <label>Subject</label><input [(ngModel)]="f.emailSubject" placeholder="Required for email campaigns"> }
+          <label>{{ f.type === 'CALL' ? 'Message spoken after the call starts' : 'Message' }} ({{ '{{name}}' }}, {{ '{{phone}}' }} and {{ '{{email}}' }}@if (importedHeaders().length) { , plus {{ importedColumnTags() }} } are filled in per person)</label>
           <textarea [(ngModel)]="f.messageBody"></textarea>
         }
 
@@ -118,7 +118,7 @@ import { ImportedRecipient, importRecipients } from '../core/import-file';
         <tr><th>Name</th><th>Status</th><th>Progress</th><th></th></tr>
         @for (c of campaigns(); track c.id) {
           <tr>
-            <td><a [routerLink]="['/campaigns', c.id]">{{ c.name }}</a><br><span class="muted">{{ c.type }}{{ c.provider === 'EXOTEL' ? ' · Exotel' : '' }}</span></td>
+            <td><a [routerLink]="['/campaigns', c.id]">{{ c.name }}</a><br><span class="muted">{{ c.type }}{{ c.provider === 'EXOTEL' ? ' · Exotel' : '' }}@if (c.status === 'DRAFT' && ((c.type === 'EMAIL' && !c.emailSubject) || !c.totalRecipients)) { · incomplete draft (delete &amp; recreate) }</span></td>
             <td><span class="badge" [class]="'badge ' + c.status">{{ c.status }}</span></td>
             <td>{{ c.successfulCount }} done · {{ c.failedCount }} failed · {{ c.totalRecipients }} total
               <div class="bar"><i [style.width.%]="pct(c)"></i></div></td>
@@ -153,6 +153,7 @@ export class CampaignsPage implements OnInit, OnDestroy {
   importedHeaders = signal<string[]>([]);
   importedRows = signal<Record<string, string>[]>([]);
   private importedLookup = new Map<string, ImportedRecipient>();
+  private lastFile: File | null = null;
   f: any = this.blank();
   private timer?: any;
 
@@ -182,17 +183,36 @@ export class CampaignsPage implements OnInit, OnDestroy {
   pickZip(input: HTMLInputElement) { this.zipFiles = Array.from(input.files ?? []); }
   pickFiles(input: HTMLInputElement) { this.files = Array.from(input.files ?? []); }
 
+  importedColumnTags() {
+    return this.importedHeaders().map(h => `{{${h}}}`).join(', ');
+  }
+
   clearImport() {
     this.importedHeaders.set([]);
     this.importedRows.set([]);
     this.importedLookup.clear();
     this.importNote.set('');
     this.docPairs = [];
+    this.lastFile = null;
+  }
+
+  async onTypeChange() {
+    if (!this.lastFile) return;
+    this.numbers = '';
+    this.docPairs = [];
+    this.importedLookup.clear();
+    await this.parseSelectedFile(this.lastFile);
   }
 
   async loadFile(input: HTMLInputElement) {
     const file = input.files?.[0];
     if (!file) return;
+    this.lastFile = file;
+    await this.parseSelectedFile(file);
+    input.value = '';
+  }
+
+  private async parseSelectedFile(file: File) {
     try {
       const r = await importRecipients(file, this.f.type === 'EMAIL' ? 'EMAIL' : 'PHONE');
       this.numbers = [this.numbers.trim(), ...r.lines].filter(Boolean).join('\n');
@@ -203,12 +223,15 @@ export class CampaignsPage implements OnInit, OnDestroy {
         const key = (this.f.type === 'EMAIL' ? rec.email : rec.phoneNumber)?.trim().toLowerCase();
         if (key) this.importedLookup.set(key, rec);
       }
+      if (this.f.type === 'EMAIL' && !String(this.f.emailSubject || '').trim() && r.rows.length) {
+        const subKey = r.headers.find(h => h.toLowerCase().trim() === 'subject');
+        if (subKey && r.rows[0][subKey]) this.f.emailSubject = r.rows[0][subKey];
+      }
       const colsText = r.headers.length ? ` (${r.headers.length} columns: ${r.headers.join(', ')})` : '';
       this.importNote.set(`Loaded ${r.lines.length} entries from ${file.name}${colsText}` + (r.skipped ? `, ${r.skipped} skipped (not a valid ${this.f.type === 'EMAIL' ? 'email' : 'phone number'})` : '') + (r.docs?.length ? `, ${r.docs.length} document name(s) found` : '') + '. Check the box above before creating.');
     } catch (e: any) {
       this.importNote.set(e?.message || 'Could not read that file.');
     }
-    input.value = '';
   }
 
   templatesFor() { return this.templates().filter(t => t.channel === this.f.type); }
@@ -225,14 +248,15 @@ export class CampaignsPage implements OnInit, OnDestroy {
     const isEmail = this.f.type === 'EMAIL';
     const recipients = this.parse(this.numbers, isEmail);
     if (!this.f.name.trim()) return this.say('Give the campaign a name.', false);
+    if (isEmail && !String(this.f.emailSubject || '').trim()) return this.say('An email campaign needs a subject.', false);
     if (!recipients.length) return this.say(isEmail ? 'Add at least one email address.' : 'Add at least one phone number.', false);
     const body: any = {
       name: this.f.name.trim(), type: this.f.type,
       rateLimitPerMinute: this.f.rateLimitPerMinute, maxRetries: this.f.maxRetries,
       retryDelayMinutes: this.f.retryDelayMinutes, retryOnNoAnswer: !!this.f.retryOnNoAnswer
     };
-    if (this.f.messageBody.trim()) body.messageBody = this.f.messageBody;
-    if (isEmail) body.emailSubject = this.f.emailSubject;
+    if (String(this.f.messageBody || '').trim()) body.messageBody = this.f.messageBody;
+    if (isEmail) body.emailSubject = String(this.f.emailSubject || '').trim();
     const viaExotel = !isEmail && this.f.provider === 'EXOTEL';
     if (viaExotel) {
       body.provider = 'EXOTEL';
@@ -281,7 +305,7 @@ export class CampaignsPage implements OnInit, OnDestroy {
     const isNum = /^\+?[0-9][0-9 ()\-.]{5,}$/;
     const isMail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     const ok = (t: string) => (email ? isMail.test(t) : isNum.test(t));
-    const out: { name?: string; phoneNumber?: string; email?: string }[] = [];
+    const out: { name?: string; phoneNumber?: string; email?: string; fields?: Record<string, string> }[] = [];
     for (const line of text.split('\n')) {
       const parts = line.split(/[,;]/).map(p => p.trim()).filter(Boolean);
       const addr = parts.filter(ok);
@@ -293,6 +317,7 @@ export class CampaignsPage implements OnInit, OnDestroy {
         if (extra?.phoneNumber && !r.phoneNumber) r.phoneNumber = extra.phoneNumber;
         if (addr.length === 1 && names.length >= 1) r.name = names.join(' ');
         else if (extra?.name) r.name = extra.name;
+        if (extra?.extra && Object.keys(extra.extra).length) r.fields = extra.extra;
         out.push(r);
       }
     }
@@ -300,6 +325,14 @@ export class CampaignsPage implements OnInit, OnDestroy {
   }
 
   act(c: Campaign, action: 'start' | 'pause' | 'resume' | 'cancel' | 'retry-failed') {
+    if (action === 'start') {
+      if (c.type === 'EMAIL' && !String(c.emailSubject || '').trim()) {
+        return this.say(`"${c.name}" has no email subject. Delete this draft and create a new campaign with a Subject.`, false);
+      }
+      if (!c.totalRecipients) {
+        return this.say(`"${c.name}" has 0 recipients. Delete this draft and create a new campaign with recipients.`, false);
+      }
+    }
     if (action === 'cancel' && !confirm(`Cancel "${c.name}"? Waiting recipients will not be contacted.`)) return;
     this.api.campaignAction(c.id, action).subscribe({ next: () => { this.message.set(''); this.load(); }, error: e => this.say(errorText(e), false) });
   }
