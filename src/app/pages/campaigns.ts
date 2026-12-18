@@ -4,7 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApiService, errorText } from '../core/api.service';
 import { Campaign, CampaignType, Device, Template } from '../core/models';
-import { importRecipients } from '../core/import-file';
+import { ImportedRecipient, importRecipients } from '../core/import-file';
 
 @Component({
   selector: 'app-campaigns',
@@ -31,20 +31,36 @@ import { importRecipients } from '../core/import-file';
             </select>
           }
           @if (f.type === 'EMAIL') { <label>Subject</label><input [(ngModel)]="f.emailSubject"> }
-          <label>{{ f.type === 'CALL' ? 'Message spoken after the call starts' : 'Message' }} ({{ '{{name}}' }}, {{ '{{phone}}' }} and {{ '{{email}}' }} are filled in per person. Any other column of your Excel works too, for example {{ '{{enrollment_no}}' }})</label>
+          <label>{{ f.type === 'CALL' ? 'Message spoken after the call starts' : 'Message' }} ({{ '{{name}}' }}, {{ '{{phone}}' }} and {{ '{{email}}' }} are filled in per person)</label>
           <textarea [(ngModel)]="f.messageBody"></textarea>
         }
 
         <label>{{ f.type === 'EMAIL' ? 'Email addresses' : 'Phone numbers' }} (one per line, or "Name,{{ f.type === 'EMAIL' ? 'a@x.com' : '+911234567890' }}")</label>
         <textarea [(ngModel)]="numbers" style="min-height:120px"></textarea>
         <div class="row" style="margin-top:8px">
-          <label style="margin:0">Or load from Excel / CSV (columns: name, {{ f.type === 'EMAIL' ? 'email' : 'phone' }})</label>
+          <label style="margin:0">Or load from Excel / CSV (all columns supported: name, {{ f.type === 'EMAIL' ? 'email' : 'phone' }}, etc.)</label>
           <input type="file" accept=".xlsx,.csv,.txt" (change)="loadFile($any($event.target))" style="width:auto">
+          @if (importedHeaders().length) {
+            <button type="button" class="ghost" (click)="clearImport()">Clear sheet</button>
+          }
         </div>
         @if (importNote()) { <p class="muted">{{ importNote() }}</p> }
-        @if (fieldNames.length) {
-          <p class="muted">Extra columns found. Use them in the message or subject like this:
-            @for (k of fieldNames; track k) { <code>{{ '{{' + k + '}}' }}</code>&nbsp; }</p>
+        @if (importedHeaders().length && importedRows().length) {
+          <div class="scroll" style="margin:10px 0;max-height:240px;overflow:auto">
+            <table>
+              <tr>
+                @for (col of importedHeaders(); track $index) { <th>{{ col }}</th> }
+              </tr>
+              @for (row of importedRows().slice(0, 50); track $index) {
+                <tr>
+                  @for (col of importedHeaders(); track $index) { <td>{{ row[col] }}</td> }
+                </tr>
+              }
+            </table>
+          </div>
+          @if (importedRows().length > 50) {
+            <p class="muted">Showing first 50 of {{ importedRows().length }} imported rows ({{ importedHeaders().length }} columns).</p>
+          }
         }
 
         @if (f.type !== 'EMAIL') {
@@ -69,6 +85,7 @@ import { importRecipients } from '../core/import-file';
         @if (f.type !== 'EMAIL' && f.provider !== 'EXOTEL') {
           <label>Phone</label>
           <select [(ngModel)]="f.selectedDeviceId">
+            @if (!devices().length) { <option value="">No phones paired</option> }
             @for (d of devices(); track d.id) { <option [value]="'' + d.id">{{ d.name }}</option> }
           </select>
           <label>SIM slot (empty = phone default)</label>
@@ -132,19 +149,29 @@ export class CampaignsPage implements OnInit, OnDestroy {
   files: File[] = [];
   zipFiles: File[] = [];
   docPairs: { email: string; file: string }[] = [];
-  extras: Record<string, Record<string, string>> = {};
-  fieldNames: string[] = [];
   importNote = signal('');
+  importedHeaders = signal<string[]>([]);
+  importedRows = signal<Record<string, string>[]>([]);
+  private importedLookup = new Map<string, ImportedRecipient>();
   f: any = this.blank();
   private timer?: any;
 
+  private defaultDeviceId(list: Device[]): string {
+    const usable = list.filter(d => d.status !== 'DISABLED');
+    const picked = usable.find(d => d.status === 'ONLINE') ?? usable[0] ?? list[0];
+    return picked ? '' + picked.id : '';
+  }
+
   private blank() {
-    return { name: '', type: 'SMS' as CampaignType, messageBody: '', emailSubject: '', rateLimitPerMinute: 5, maxRetries: 1, retryDelayMinutes: 1, retryOnNoAnswer: false, selectedDeviceId: '', selectedSimSlot: undefined, provider: 'PHONE', exotelAppId: '', dltTemplateId: '' };
+    return { name: '', type: 'SMS' as CampaignType, messageBody: '', emailSubject: '', rateLimitPerMinute: 5, maxRetries: 1, retryDelayMinutes: 1, retryOnNoAnswer: false, selectedDeviceId: this.defaultDeviceId(this.devices()), selectedSimSlot: undefined, provider: 'PHONE', exotelAppId: '', dltTemplateId: '' };
   }
 
   ngOnInit() {
     this.load();
-    this.api.devices().subscribe(d => { this.devices.set(d); if (d.length === 1) this.f.selectedDeviceId = '' + d[0].id; });
+    this.api.devices().subscribe(d => {
+      this.devices.set(d);
+      if (!this.f.selectedDeviceId) this.f.selectedDeviceId = this.defaultDeviceId(d);
+    });
     this.api.templates().subscribe(t => this.templates.set(t));
     this.timer = setInterval(() => this.load(), 5000);
   }
@@ -155,6 +182,14 @@ export class CampaignsPage implements OnInit, OnDestroy {
   pickZip(input: HTMLInputElement) { this.zipFiles = Array.from(input.files ?? []); }
   pickFiles(input: HTMLInputElement) { this.files = Array.from(input.files ?? []); }
 
+  clearImport() {
+    this.importedHeaders.set([]);
+    this.importedRows.set([]);
+    this.importedLookup.clear();
+    this.importNote.set('');
+    this.docPairs = [];
+  }
+
   async loadFile(input: HTMLInputElement) {
     const file = input.files?.[0];
     if (!file) return;
@@ -162,9 +197,14 @@ export class CampaignsPage implements OnInit, OnDestroy {
       const r = await importRecipients(file, this.f.type === 'EMAIL' ? 'EMAIL' : 'PHONE');
       this.numbers = [this.numbers.trim(), ...r.lines].filter(Boolean).join('\n');
       if (r.docs?.length) this.docPairs = [...this.docPairs, ...r.docs];
-      Object.assign(this.extras, r.extras ?? {});
-      this.fieldNames = [...new Set([...this.fieldNames, ...(r.fieldNames ?? [])])];
-      this.importNote.set(`Loaded ${r.lines.length} rows from ${file.name}` + (r.skipped ? `, ${r.skipped} skipped (not a valid ${this.f.type === 'EMAIL' ? 'email' : 'phone number'})` : '') + (r.docs?.length ? `, ${r.docs.length} document name(s) found` : '') + '. Check the box above before creating.');
+      this.importedHeaders.set(r.headers);
+      this.importedRows.set(r.rows);
+      for (const rec of r.recipients) {
+        const key = (this.f.type === 'EMAIL' ? rec.email : rec.phoneNumber)?.trim().toLowerCase();
+        if (key) this.importedLookup.set(key, rec);
+      }
+      const colsText = r.headers.length ? ` (${r.headers.length} columns: ${r.headers.join(', ')})` : '';
+      this.importNote.set(`Loaded ${r.lines.length} entries from ${file.name}${colsText}` + (r.skipped ? `, ${r.skipped} skipped (not a valid ${this.f.type === 'EMAIL' ? 'email' : 'phone number'})` : '') + (r.docs?.length ? `, ${r.docs.length} document name(s) found` : '') + '. Check the box above before creating.');
     } catch (e: any) {
       this.importNote.set(e?.message || 'Could not read that file.');
     }
@@ -183,10 +223,7 @@ export class CampaignsPage implements OnInit, OnDestroy {
 
   create() {
     const isEmail = this.f.type === 'EMAIL';
-    const recipients = this.parse(this.numbers, isEmail).map((r: any) => {
-      const extra = this.extras[(r.email ?? r.phoneNumber ?? '').toLowerCase()];
-      return extra ? { ...r, fields: extra } : r;
-    });
+    const recipients = this.parse(this.numbers, isEmail);
     if (!this.f.name.trim()) return this.say('Give the campaign a name.', false);
     if (!recipients.length) return this.say(isEmail ? 'Add at least one email address.' : 'Add at least one phone number.', false);
     const body: any = {
@@ -231,7 +268,7 @@ export class CampaignsPage implements OnInit, OnDestroy {
           }
           this.busy.set(false);
           this.say(note + docNote + (this.files.length ? `, ${this.files.length - (failed ? 1 : 0)} file(s) attached` : '') + '. Press Start when ready.' + (failed ? ' Some files were not attached:' + failed : ''), !failed && !docBad);
-          this.f = this.blank(); this.numbers = ''; this.files = []; this.zipFiles = []; this.docPairs = []; this.extras = {}; this.fieldNames = []; this.importNote.set(''); this.showForm.set(false); this.load();
+          this.f = this.blank(); this.numbers = ''; this.files = []; this.zipFiles = []; this.clearImport(); this.showForm.set(false); this.load();
         },
         error: e => { this.busy.set(false); this.say('Campaign created but adding recipients failed: ' + errorText(e), false); this.load(); }
       }),
@@ -250,8 +287,12 @@ export class CampaignsPage implements OnInit, OnDestroy {
       const addr = parts.filter(ok);
       const names = parts.filter(p => !ok(p));
       for (const a of addr) {
+        const extra = this.importedLookup.get(a.trim().toLowerCase());
         const r: any = email ? { email: a } : { phoneNumber: a };
-        if (addr.length === 1 && names.length === 1) r.name = names[0];
+        if (extra?.email && !r.email) r.email = extra.email;
+        if (extra?.phoneNumber && !r.phoneNumber) r.phoneNumber = extra.phoneNumber;
+        if (addr.length === 1 && names.length >= 1) r.name = names.join(' ');
+        else if (extra?.name) r.name = extra.name;
         out.push(r);
       }
     }
