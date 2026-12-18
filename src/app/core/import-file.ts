@@ -1,6 +1,15 @@
 import { readSheet } from 'read-excel-file/browser';
 
-export interface ImportResult { lines: string[]; skipped: number; docs?: { email: string; file: string }[]; }
+export interface ImportResult {
+  lines: string[]; skipped: number; docs?: { email: string; file: string }[];
+  /** Every other column of the sheet, per person (keyed by the lower-cased email or phone). Each column becomes a {{variable}}. */
+  extras?: Record<string, Record<string, string>>; fieldNames?: string[];
+}
+
+/** "Enrollment No." becomes enrollment_no, the name used as {{enrollment_no}} in the message. */
+function fieldKey(header: string): string {
+  return header.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
 
 /** Splits one CSV line, handling "quoted, values". */
 function splitCsvLine(line: string, sep: string): string[] {
@@ -82,6 +91,20 @@ export async function importRecipients(file: File, kind: 'EMAIL' | 'PHONE'): Pro
     : -1;
   const docs: { email: string; file: string }[] = [];
 
+  // Every other column is an extra variable (enrollment number, date, amount ...).
+  const skipCols = new Set([addrCol, nameCol, docCol]);
+  const fieldCols: { col: number; key: string }[] = [];
+  if (hasHeader) {
+    const seen = new Set<string>(['name', 'email', 'phone']);
+    rows[0].forEach((h, col) => {
+      const key = fieldKey(h);
+      if (skipCols.has(col) || !key || seen.has(key)) return;
+      seen.add(key);
+      fieldCols.push({ col, key });
+    });
+  }
+  const extras: Record<string, Record<string, string>> = {};
+
   const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const isPhone = /^\+?[0-9][0-9 ()\-.]{5,}$/;
   const valid = (v: string) => (kind === 'EMAIL' ? isEmail.test(v) : isPhone.test(v));
@@ -96,6 +119,11 @@ export async function importRecipients(file: File, kind: 'EMAIL' | 'PHONE'): Pro
     lines.push(name && !valid(name) ? `${name.replace(/[,;]/g, ' ')},${address}` : address);
     const doc = docCol >= 0 ? (row[docCol] ?? '').trim() : '';
     if (doc) docs.push({ email: address, file: doc });
+    if (fieldCols.length) {
+      const values: Record<string, string> = {};
+      for (const f of fieldCols) values[f.key] = (row[f.col] ?? '').trim();
+      extras[address.toLowerCase()] = values;
+    }
   }
-  return { lines, skipped, docs };
+  return { lines, skipped, docs, extras, fieldNames: fieldCols.map(f => f.key) };
 }

@@ -42,7 +42,11 @@ export class ApiService {
   campaigns() { return this.http.get<Campaign[]>('/api/v1/campaigns'); }
   campaign(id: number) { return this.http.get<Campaign>(`/api/v1/campaigns/${id}`); }
   createCampaign(body: CreateCampaign) { return this.http.post<Campaign>('/api/v1/campaigns', body); }
+<<<<<<< HEAD
   addRecipients(id: number, recipients: { name?: string; phoneNumber?: string; email?: string }[]) {
+=======
+  addRecipients(id: number, recipients: { name?: string; phoneNumber?: string; email?: string; fields?: Record<string, string> }[]) {
+>>>>>>> 622e734 (emails)
     return this.http.post<AddResult>(`/api/v1/campaigns/${id}/recipients`, { recipients });
   }
   recipients(id: number) { return this.http.get<Recipient[]>(`/api/v1/campaigns/${id}/recipients`); }
